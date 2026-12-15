@@ -1,0 +1,6 @@
+{
+  "release-type": "node",
+  "package-name": "lumenlive",
+  "include-component-in-tag": false,
+  "changelog-path": "CHANGELOG.md"
+}
