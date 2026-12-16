@@ -98,6 +98,7 @@ docker run --rm -p 3000:3000 --env-file .env.production lumenlive
 ```
 
 The image runs the bundled server with `NODE_ENV=production` and listens on port `3000`.
+The `/healthz` endpoint returns a cache-disabled JSON success response for container and platform health checks.
 
 ## GitHub Actions
 
