@@ -189,6 +189,8 @@ async function assertConnectionDropRollsBack(input: {
     await admin.query(`KILL CONNECTION ${connectionId}`);
     await expect(reconciliation).rejects.toThrow();
   } finally {
+    await testDb?.end().catch(() => undefined);
+    testDb = await mysql.createConnection(testDatabaseUrl);
     await testDb.query(
       `DROP TRIGGER IF EXISTS ${quoteIdentifier(input.triggerName)}`
     );
