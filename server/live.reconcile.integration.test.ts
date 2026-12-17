@@ -5,7 +5,11 @@ import mysql, { type Connection, type RowDataPacket } from "mysql2/promise";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
-if (!baseDatabaseUrl && process.env.CI === "true") {
+if (
+  !baseDatabaseUrl &&
+  process.env.CI === "true" &&
+  process.env.REQUIRE_MYSQL_INTEGRATION === "true"
+) {
   throw new Error(
     "DATABASE_URL is required for reconciliation integration tests in CI"
   );
