@@ -64,6 +64,7 @@
     "jose": "6.1.0",
     "livekit-server-sdk": "^2.20.1",
     "lucide-react": "^0.453.0",
+    "livekit-client": "^2.20.0",
     "mysql2": "^3.24.6",
     "nanoid": "^5.1.16",
     "next-themes": "^0.4.6",
