@@ -2,9 +2,10 @@ import { COOKIE_NAME } from "@shared/const";
 import { PAYID_TOKEN_PACKS } from "@shared/payments";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { claimPayidPurchase, createLiveSession, createPayidPurchase, createPayidSubmission, createTip, endLiveSession, getLiveSessionForCreator, getPayidPurchasesForAdmin, getPayidPurchasesForUser, getPayidRecipient, getRecentTips, getWalletSummary, InsufficientTokensError, listLiveSessionsForCreator, markLiveSessionLive, prepareLiveBroadcast, reviewPayidPurchase } from "./db";
+import { claimPayidPurchase, createLiveSession, listActiveLiveSessions, createPayidPurchase, createPayidSubmission, createTip, endLiveSession, getLiveSessionForCreator, getLiveSessionForViewer, getPayidPurchasesForAdmin, getPayidPurchasesForUser, getPayidRecipient, getRecentTips, getWalletSummary, InsufficientTokensError, listLiveSessionsForCreator, markLiveSessionLive, prepareLiveBroadcast, reviewPayidPurchase } from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
+import { getLiveStreamProvider } from "./live";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 
 const LIVE_ROOM_CATALOG = {
@@ -53,6 +54,7 @@ export const appRouter = router({
     }),
   }),
   live: router({
+    activeSessions: publicProcedure.query(() => listActiveLiveSessions()),
     mySessions: protectedProcedure.query(({ ctx }) =>
       listLiveSessionsForCreator(ctx.user.id)
     ),
@@ -69,6 +71,48 @@ export const appRouter = router({
             message: "That live session could not be found.",
           });
         return session;
+      }),
+    publisherToken: protectedProcedure
+      .input(z.object({ sessionId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        const provider = getLiveStreamProvider();
+        if (!provider) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Live streaming is not configured yet." });
+        const record = await getLiveSessionForCreator(input.sessionId, ctx.user.id);
+        if (!record || !record.broadcast || !record.broadcast.playbackUrl || !["ready", "live"].includes(record.session.status) || !["ready", "live"].includes(record.broadcast.status)) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This broadcast is not ready for publishing." });
+        }
+        try {
+          const token = await provider.createPublisherToken({
+            roomName: record.broadcast.roomName,
+            identity: `creator-${ctx.user.id}`,
+            displayName: ctx.user.name ?? undefined,
+            ttlSeconds: 900,
+          });
+          return { url: record.broadcast.playbackUrl, token: token.token, expiresInSeconds: token.expiresInSeconds };
+        } catch {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "A publisher connection could not be prepared." });
+        }
+      }),
+    viewerToken: protectedProcedure
+      .input(z.object({ sessionId: z.number().int().positive(), connectionId: z.string().uuid() }))
+      .mutation(async ({ ctx, input }) => {
+        const provider = getLiveStreamProvider();
+        if (!provider) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Live streaming is not configured yet." });
+        const record = await getLiveSessionForViewer(input.sessionId);
+        if (!record?.broadcast?.playbackUrl) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "That room is not currently live." });
+        }
+        try {
+          const token = await provider.createViewerToken({
+            roomName: record.broadcast.roomName,
+            identity: `viewer-${ctx.user.id}-${input.connectionId}`,
+            displayName: ctx.user.name ?? undefined,
+            ttlSeconds: 900,
+          });
+          return { url: record.broadcast.playbackUrl, token: token.token, expiresInSeconds: token.expiresInSeconds };
+        } catch {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "A viewer connection could not be prepared." });
+        }
       }),
     createSession: protectedProcedure
       .input(
