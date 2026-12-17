@@ -1,0 +1,120 @@
+name: LiveKit reconciliation MySQL integration
+
+on:
+  push:
+    branches:
+      - main
+      - staging
+      - feature/**
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: livekit-reconcile-mysql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mysql-integration:
+    name: MySQL reconciliation integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Disposable CI-only credentials. They are never used by production.
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      MYSQL_DATABASE: lumenlive_ci
+      DATABASE_URL: mysql://root:ci-only-root-password@127.0.0.1:3306/lumenlive_ci
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+          MYSQL_DATABASE: lumenlive_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=24
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Wait for MySQL and verify the disposable database
+        env:
+          MYSQL_PWD: ${{ env.MYSQL_ROOT_PASSWORD }}
+        run: |
+          for attempt in $(seq 1 60); do
+            if mysqladmin ping --host=127.0.0.1 --port=3306 --user=root --silent; then
+              break
+            fi
+            if [ "$attempt" = "60" ]; then
+              echo "MySQL did not become ready in time."
+              exit 1
+            fi
+            sleep 2
+          done
+          mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
+            --batch --skip-column-names \
+            --execute='SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = "lumenlive_ci";' \
+            | grep -qx 1
+
+      - name: Run reconciliation integration tests against MySQL 8.4
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/livekit-reconcile-vitest.json"
+          pnpm exec vitest run server/live.reconcile.integration.test.ts \
+            --reporter=json --outputFile="$report"
+          node --input-type=module - "$report" <<'NODE'
+          import fs from "node:fs";
+
+          const reportPath = process.argv[2];
+          const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          const expected = 9;
+          const actual = {
+            total: report.numTotalTests,
+            passed: report.numPassedTests,
+            failed: report.numFailedTests,
+            pending: report.numPendingTests,
+            todo: report.numTodoTests,
+          };
+          console.log(JSON.stringify(actual));
+          if (
+            actual.total !== expected ||
+            actual.passed !== expected ||
+            actual.failed !== 0 ||
+            actual.pending !== 0 ||
+            actual.todo !== 0
+          ) {
+            throw new Error(`Expected ${expected} executed integration tests; got ${JSON.stringify(actual)}`);
+          }
+          NODE
+
+      - name: Type-check
+        run: pnpm check
+
+      - name: Run unit and provider tests
+        run: pnpm exec vitest run --exclude server/live.reconcile.integration.test.ts
+
+      - name: Build application
+        run: pnpm build
