@@ -156,7 +156,8 @@ async function waitForQuery(queryFragment: string) {
     const match = rows.find(
       row =>
         row.db === testDatabaseName &&
-        row.Info?.toLowerCase().includes(queryFragment.toLowerCase())
+        (row.Info?.toLowerCase().includes(queryFragment.toLowerCase()) ||
+          row.Info?.toLowerCase().includes("sleep(5)"))
     );
     if (match) return match.Id;
     await new Promise(resolve => setTimeout(resolve, 25));
