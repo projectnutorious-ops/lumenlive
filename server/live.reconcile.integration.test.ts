@@ -184,10 +184,17 @@ async function assertConnectionDropRollsBack(input: {
   `);
 
   const reconciliation = reconcileLiveKitRoomFinished(input.roomName);
+  const reconciliationOutcome = reconciliation.then(
+    value => ({ ok: true as const, value }),
+    error => ({ ok: false as const, error })
+  );
   try {
     const connectionId = await waitForQuery(input.queryFragment);
     await admin.query(`KILL CONNECTION ${connectionId}`);
-    await expect(reconciliation).rejects.toThrow();
+    const outcome = await reconciliationOutcome;
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) throw new Error("Expected the killed connection to reject");
+    expect(outcome.error).toBeInstanceOf(Error);
   } finally {
     await testDb?.end().catch(() => undefined);
     testDb = await mysql.createConnection(testDatabaseUrl);
