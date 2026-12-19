@@ -31,13 +31,6 @@ type EventRow = RowDataPacket & {
   metadata: string | null;
 };
 
-type ProcessRow = RowDataPacket & {
-  Id: number;
-  db: string | null;
-  Command: string;
-  Info: string | null;
-};
-
 let admin: Connection;
 let testDb: Connection;
 let testDatabaseName: string;
@@ -46,6 +39,10 @@ let reconcileLiveKitRoomFinished: typeof import("./db").reconcileLiveKitRoomFini
 
 function quoteIdentifier(identifier: string) {
   return `\`${identifier.replaceAll("`", "``")}\``;
+}
+
+function quoteString(value: string) {
+  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 }
 
 function databaseNameFromUrl(url: string) {
@@ -149,27 +146,23 @@ async function reconciliationEvents(roomName: string) {
   return rows;
 }
 
-async function waitForQuery(queryFragment: string) {
+async function waitForTriggerSignal(triggerName: string) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    const [rows] = await admin.query<ProcessRow[]>("SHOW PROCESSLIST");
-    const match = rows.find(
-      row =>
-        row.db === testDatabaseName &&
-        (row.Info?.toLowerCase().includes(queryFragment.toLowerCase()) ||
-          row.Info?.toLowerCase().includes("sleep(5)"))
+    const [rows] = await admin.query<RowDataPacket[]>(
+      "SELECT IS_USED_LOCK(?) AS connectionId",
+      [triggerName]
     );
-    if (match) return match.Id;
+    if (rows[0]?.connectionId != null) return Number(rows[0].connectionId);
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  throw new Error(`Timed out waiting for query containing ${queryFragment}`);
+  throw new Error(`Timed out waiting for trigger signal ${triggerName}`);
 }
 
 async function assertConnectionDropRollsBack(input: {
   roomName: string;
   triggerName: string;
   tableName: "liveSessions" | "liveBroadcasts";
-  queryFragment: string;
 }) {
   await seedRoom({ roomName: input.roomName });
   await testDb.query(`
@@ -178,7 +171,9 @@ async function assertConnectionDropRollsBack(input: {
     FOR EACH ROW
     BEGIN
       IF NEW.status = 'ended' AND OLD.status <> 'ended' THEN
+        DO GET_LOCK(${quoteString(input.triggerName)}, 30);
         DO SLEEP(5);
+        DO RELEASE_LOCK(${quoteString(input.triggerName)});
       END IF;
     END
   `);
@@ -189,7 +184,7 @@ async function assertConnectionDropRollsBack(input: {
     error => ({ ok: false as const, error })
   );
   try {
-    const connectionId = await waitForQuery(input.queryFragment);
+    const connectionId = await waitForTriggerSignal(input.triggerName);
     await admin.query(`KILL CONNECTION ${connectionId}`);
     const outcome = await reconciliationOutcome;
     expect(outcome.ok).toBe(false);
@@ -408,7 +403,6 @@ describeIntegration("reconcileLiveKitRoomFinished database integration", () => {
       roomName: "integration-connection-drop-session",
       triggerName: `drop_session_${process.pid}`,
       tableName: "liveSessions",
-      queryFragment: "liveSessions",
     });
   }, 30_000);
 
@@ -417,7 +411,6 @@ describeIntegration("reconcileLiveKitRoomFinished database integration", () => {
       roomName: "integration-connection-drop-broadcast",
       triggerName: `drop_broadcast_${process.pid}`,
       tableName: "liveBroadcasts",
-      queryFragment: "liveBroadcasts",
     });
   }, 30_000);
 });
