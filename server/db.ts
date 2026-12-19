@@ -41,8 +41,16 @@ function isReadStatement(query: unknown): boolean {
 }
 
 function createDb(uri: string) {
+  const ca = process.env.DATABASE_SSL_CA?.trim();
   const pool = mysql.createPool({
     uri,
+    // Aiven MySQL uses a project CA. Keep verification strict and never fall
+    // back to an unencrypted or certificate-unverified connection.
+    ssl: {
+      ...(ca ? { ca } : {}),
+      minVersion: "TLSv1.2",
+      rejectUnauthorized: true,
+    },
     connectionLimit: 10,
     maxIdle: 5,
     idleTimeout: IDLE_TIMEOUT_MS,
