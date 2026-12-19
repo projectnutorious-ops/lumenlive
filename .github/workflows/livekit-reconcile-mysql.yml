@@ -78,6 +78,18 @@ jobs:
             --execute='SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = "lumenlive_ci";' \
             | grep -qx 1
 
+      - name: Configure strict TLS for disposable MySQL
+        run: |
+          container_id="$(docker ps --filter 'ancestor=mysql:8.4' --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker cp "$container_id:/var/lib/mysql/ca.pem" "$RUNNER_TEMP/mysql-ca.pem"
+          test -s "$RUNNER_TEMP/mysql-ca.pem"
+          {
+            echo 'DATABASE_SSL_CA<<MYSQL_CA'
+            cat "$RUNNER_TEMP/mysql-ca.pem"
+            echo 'MYSQL_CA'
+          } >> "$GITHUB_ENV"
+
       - name: Run reconciliation integration tests against MySQL 8.4
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
