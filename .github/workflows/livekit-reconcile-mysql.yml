@@ -84,17 +84,14 @@ jobs:
           test -n "$container_id"
           docker cp "$container_id:/var/lib/mysql/ca.pem" "$RUNNER_TEMP/mysql-ca.pem"
           test -s "$RUNNER_TEMP/mysql-ca.pem"
-          {
-            echo 'DATABASE_SSL_CA<<MYSQL_CA'
-            cat "$RUNNER_TEMP/mysql-ca.pem"
-            echo 'MYSQL_CA'
-          } >> "$GITHUB_ENV"
+          printf 'DATABASE_SSL_CA_B64=%s\n' "$(base64 --wrap=0 "$RUNNER_TEMP/mysql-ca.pem")" >> "$GITHUB_ENV"
 
       - name: Run reconciliation integration tests against MySQL 8.4
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
         run: |
           set -uo pipefail
+          export DATABASE_SSL_CA="$(printf '%s' "$DATABASE_SSL_CA_B64" | base64 --decode)"
           report="${RUNNER_TEMP}/livekit-reconcile-vitest.json"
           pnpm exec vitest run server/live.reconcile.integration.test.ts \
             --reporter=verbose --reporter=json --outputFile="$report"
